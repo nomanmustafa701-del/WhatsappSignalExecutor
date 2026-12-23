@@ -47,6 +47,28 @@ def test_friendly_signals_formatting():
     assert friendly['status_code'] == 'QUEUED_PENDING'
 
 
+def test_parse_log_files_combines_channel_logs(tmp_path):
+    whatsapp_log = tmp_path / 'whatsapp.log'
+    wechat_log = tmp_path / 'wechat.log'
+    whatsapp_log.write_text(
+        '2026.11.27 10:00:00 | signal_state|signalId=whatsapp-signal|status=QUEUED_PENDING\n',
+        encoding='utf-8',
+    )
+    wechat_log.write_text(
+        '2026.11.27 10:01:00 | signal_state|signalId=wechat-signal|status=QUEUED_PENDING\n',
+        encoding='utf-8',
+    )
+
+    entries = trade_dashboard.parse_log_files(
+        [str(whatsapp_log), str(wechat_log)], trade_dashboard.parse_ea_log
+    )
+
+    assert [entry['message'] for entry in entries] == [
+        'signal_state|signalId=whatsapp-signal|status=QUEUED_PENDING',
+        'signal_state|signalId=wechat-signal|status=QUEUED_PENDING',
+    ]
+
+
 def test_sqlite_signal_lifecycle(tmp_path):
     import trade_history_db
 
@@ -81,8 +103,10 @@ def test_rebuild_trade_history_replaces_database_from_current_logs(tmp_path):
     import trade_history_db
 
     db_path = tmp_path / 'trade_history.sqlite3'
-    ea_log = tmp_path / 'ea_trade_log.txt'
-    monitor_log = tmp_path / 'monitor_trade_events.log'
+    ea_log = tmp_path / 'whatsapp_ea_trade_log.txt'
+    second_ea_log = tmp_path / 'wechat_ea_trade_log.txt'
+    monitor_log = tmp_path / 'whatsapp_monitor_trade_events.log'
+    second_monitor_log = tmp_path / 'wechat_monitor_trade_events.log'
     connection = trade_history_db.ensure_db(str(db_path))
     connection.execute("INSERT INTO signals (signal_id, status) VALUES ('stale-signal', 'DETECTED')")
     connection.execute("INSERT INTO trades (ticket, status) VALUES ('stale-ticket', 'CLOSED')")
@@ -104,24 +128,69 @@ def test_rebuild_trade_history_replaces_database_from_current_logs(tmp_path):
         '2026-11-27 10:00:01 | signal_detected|signalId=monitor-current|side=SELL|symbol=XAUUSDm\n',
         encoding='utf-8',
     )
+    second_ea_log.write_text(
+        '2026.11.27 10:02:00 | signal_state|signalId=wechat-ea-current|status=QUEUED_PENDING|side=BUY\n',
+        encoding='utf-8',
+    )
+    second_monitor_log.write_text(
+        '2026-11-27 10:03:01 | signal_detected|signalId=wechat-monitor-current|side=SELL|symbol=XAUUSDm\n',
+        encoding='utf-8',
+    )
 
     connection, summary = trade_history_db.rebuild_trade_history(
         db_path=str(db_path),
-        ea_log=str(ea_log),
-        monitor_log=str(monitor_log),
+        ea_log=[str(ea_log), str(second_ea_log)],
+        monitor_log=[str(monitor_log), str(second_monitor_log)],
     )
     try:
-        assert summary['ea'] == 2
-        assert summary['monitor'] == 1
+        assert summary['ea'] == 3
+        assert summary['monitor'] == 2
         assert {row['signal_id'] for row in trade_history_db.signal_rows(connection)} == {
             'ea-current',
             'monitor-current',
+            'wechat-ea-current',
+            'wechat-monitor-current',
         }
         assert [row['ticket'] for row in trade_history_db.trade_rows(connection)] == ['321']
-        assert connection.execute('SELECT COUNT(*) FROM trade_events').fetchone()[0] == 3
+        assert connection.execute('SELECT COUNT(*) FROM trade_events').fetchone()[0] == 5
         assert connection.execute('SELECT COUNT(*) FROM trade_snapshots').fetchone()[0] == 1
     finally:
         connection.close()
+
+
+def test_resolve_default_paths_returns_both_instances_and_services(tmp_path, monkeypatch):
+    import json
+    import trade_history_db
+
+    monkeypatch.setattr(trade_history_db, 'ROOT', str(tmp_path))
+    config = {
+        'signal_file': {
+            'output_paths': {
+                'whatsapp': str(tmp_path / 'mt5-whatsapp' / 'MQL5' / 'Files' / 'signals.txt'),
+                'wechat': str(tmp_path / 'mt5-wechat' / 'MQL5' / 'Files' / 'signals.txt'),
+            },
+        },
+        'logging': {
+            'services': {
+                'whatsapp': {'log_file': str(tmp_path / 'logs' / 'whatsapp' / 'signal_bridge.log')},
+                'wechat': {'log_file': str(tmp_path / 'logs' / 'wechat' / 'wechat_monitor.log')},
+            },
+        },
+        'trade_history': {'sqlite_path': str(tmp_path / 'logs' / 'trade_history.sqlite3')},
+    }
+    (tmp_path / 'config.json').write_text(json.dumps(config), encoding='utf-8')
+
+    ea_logs, monitor_logs, db_path = trade_history_db.resolve_default_paths()
+
+    assert ea_logs == [
+        str(tmp_path / 'mt5-whatsapp' / 'MQL5' / 'Files' / 'ea_trade_log.txt'),
+        str(tmp_path / 'mt5-wechat' / 'MQL5' / 'Files' / 'ea_trade_log.txt'),
+    ]
+    assert monitor_logs == [
+        str(tmp_path / 'logs' / 'whatsapp' / 'monitor_trade_events.log'),
+        str(tmp_path / 'logs' / 'wechat' / 'monitor_trade_events.log'),
+    ]
+    assert db_path == str(tmp_path / 'logs' / 'trade_history.sqlite3')
 
 
 def test_build_failed_orders_with_history():

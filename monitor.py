@@ -9,9 +9,9 @@ Requirements:
     pip install selenium webdriver-manager
 
 Usage:
-    python monitor.py
+    python monitor.py config.whatsapp.json
 
-Configuration: Edit config.json (copy from config.example.json)
+Configuration: shared defaults in config.json, overrides in config.whatsapp.json
 """
 
 import json
@@ -41,8 +41,10 @@ from selenium.common.exceptions import (
     ElementClickInterceptedException,
 )
 
+from config_loader import load_service_config
 from parser import SignalParser
-from signal_writer import SignalWriter
+from logging_utils import setup_service_logging
+from signal_writer import SignalWriter, resolve_signal_paths
 
 # Optional AI parser support. If an AI parser implementation is not available
 # the monitor will fall back to the regex `SignalParser` above.
@@ -58,63 +60,11 @@ except Exception:
 # ---------------------------------------------------------------------------
 
 def setup_logging(config):
-    log_config = config.get("logging", {})
-    level = getattr(logging, log_config.get("level", "INFO").upper(), logging.INFO)
-    log_file = log_config.get("log_file", "signal_bridge.log")
-
-    log_dir = os.path.dirname(log_file)
-    if log_dir:
-        os.makedirs(log_dir, exist_ok=True)
-
-    formatter = logging.Formatter(
-        "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
-
-    from logging.handlers import RotatingFileHandler
-    max_bytes = log_config.get("max_log_size_mb", 10) * 1024 * 1024
-    backup_count = log_config.get("backup_count", 3)
-
-    file_handler = RotatingFileHandler(
-        log_file, maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8"
-    )
-    file_handler.setFormatter(formatter)
-
-    console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setFormatter(formatter)
-
-    trade_event_log = os.path.join(os.path.dirname(log_file) or ".", "monitor_trade_events.log")
-    trade_event_handler = RotatingFileHandler(
-        trade_event_log, maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8"
-    )
-    trade_event_handler.setFormatter(formatter)
-
-    root_logger = logging.getLogger()
-    root_logger.setLevel(level)
-    root_logger.addHandler(file_handler)
-    root_logger.addHandler(console_handler)
-
-    trade_event_logger = logging.getLogger("trade_events")
-    trade_event_logger.setLevel(level)
-    trade_event_logger.propagate = False
-    trade_event_logger.handlers.clear()
-    trade_event_logger.addHandler(trade_event_handler)
-    trade_event_logger.info("monitor_log_test|status=active|path=%s", trade_event_log)
+    setup_service_logging(config, "whatsapp")
 
 
 logger = logging.getLogger(__name__)
 trade_event_logger = logging.getLogger("trade_events")
-
-
-def _deep_merge(base, override):
-    """Merge dictionaries recursively so local overrides can replace nested config values."""
-    result = dict(base or {})
-    for key, value in (override or {}).items():
-        if isinstance(value, dict) and isinstance(result.get(key), dict):
-            result[key] = _deep_merge(result[key], value)
-        else:
-            result[key] = value
-    return result
 
 
 def resolve_ai_api_key(ai_config=None):
@@ -250,8 +200,9 @@ class WhatsAppMonitor:
         self._last_memory_log = 0.0
 
         sf_config = config["signal_file"]
-        self.signal_output_path = sf_config["output_path"]
-        self.signal_processed_path = sf_config.get("processed_path", os.path.splitext(self.signal_output_path)[0] + ".processed.txt")
+        self.signal_output_path, self.signal_processed_path = resolve_signal_paths(
+            sf_config, "whatsapp"
+        )
         self.clear_signal_queue_on_startup = bool(sf_config.get("clear_on_startup", True))
 
         p_config = config.get("parser", {})
@@ -293,7 +244,7 @@ class WhatsAppMonitor:
                     logger.warning("Install the AI parser package or remove ai_parser.enabled from config.")
                 elif ai_config.get("enabled", False) and resolved_api_key in ("", "YOUR_GROQ_API_KEY_HERE"):
                     logger.warning("AI parser enabled but no valid API key provided. Using regex parser.")
-                    logger.warning("Set GROQ_API_KEY or create config.local.json with ai_parser.api_key.")
+                    logger.warning("Set the GROQ_API_KEY environment variable.")
                 else:
                     logger.info("Using regex parser (set ai_parser.enabled=true in config to use AI)")
         else:
@@ -879,7 +830,7 @@ class WhatsAppMonitor:
 
         if not group_found:
             logger.error(f"Could not find group: {target_group}")
-            logger.error("Make sure the group name in config.json matches exactly.")
+            logger.error("Make sure the group name in config.whatsapp.json matches exactly.")
             self._take_screenshot("group_not_found.png")
             return False
 
@@ -1404,44 +1355,20 @@ class WhatsAppMonitor:
 # Main entry point
 # ---------------------------------------------------------------------------
 
-def load_config(config_path="config.json", extra_config_paths=None) -> dict:
-    """Load config.json, then overlay additional local secret files. This allows a public repo to keep the main config template checked in while storing real secrets locally."""
-    merged = {}
-    paths = [config_path]
-    if extra_config_paths:
-        paths.extend(extra_config_paths)
-
-    for path in paths:
-        if not path or not os.path.exists(path):
-            continue
-        with open(path, "r", encoding="utf-8") as f:
-            merged = _deep_merge(merged, json.load(f))
-
-    return merged
-
-
 def main():
-    config_path = sys.argv[1] if len(sys.argv) > 1 else "config.json"
-    local_config_path = os.path.join(os.path.dirname(os.path.abspath(config_path)), "config.local.json") if os.path.dirname(os.path.abspath(config_path)) else "config.local.json"
-
-    if not os.path.exists(config_path):
-        print(f"Config file not found: {config_path}")
-        print("Copy config.example.json to config.json and edit it.")
+    config_path = sys.argv[1] if len(sys.argv) > 1 else "config.whatsapp.json"
+    try:
+        config = load_service_config("whatsapp", config_path)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"Could not load WhatsApp configuration: {exc}")
         sys.exit(1)
 
-    extra_local_paths = [local_config_path] if os.path.exists(local_config_path) else []
-    config = load_config(config_path, extra_local_paths)
-    setup_logging(config)
-
     if not config.get("whatsapp", {}).get("enabled", False):
-        if config.get("wechat", {}).get("enabled", False):
-            logger.info("WhatsApp monitoring is disabled; starting the WeChat monitor.")
-            from wechat_monitor import main as wechat_main
-            wechat_main()
-        else:
-            logger.info("WhatsApp and WeChat monitoring are both disabled.")
+        setup_logging(config)
+        logger.info("WhatsApp monitoring is disabled (whatsapp.enabled=false).")
         return
 
+    setup_logging(config)
     monitor = WhatsAppMonitor(config)
     monitor.config_path = os.path.abspath(config_path)
 

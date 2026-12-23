@@ -1,0 +1,21 @@
+{
+  "wechat": {
+    "enabled": false,
+    "group_name": "YOUR_WECHAT_GROUP_NAME_HERE",
+    "group_names": ["YOUR_WECHAT_GROUP_NAME_HERE"],
+    "window_title": "微信",
+    "poll_interval_seconds": 3,
+    "clear_signal_queue_on_startup": false
+  },
+  "signal_file": {
+    "output_path": "C:\\Users\\YOUR_USERNAME\\OneDrive\\Documents\\MT5-Instance-3\\MQL5\\Files\\signals.txt",
+    "processed_path": "C:\\Users\\YOUR_USERNAME\\OneDrive\\Documents\\MT5-Instance-3\\MQL5\\Files\\signals.processed.txt"
+  },
+  "logging": {
+    "services": {
+      "wechat": {
+        "log_file": "C:\\WhatsAppSignalBot\\logs\\wechat\\wechat_monitor.log"
+      }
+    }
+  }
+}

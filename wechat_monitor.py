@@ -2,7 +2,7 @@
 Read new WeChat desktop messages and write parsed trade signals for MT5.
 
 Usage:
-    python wechat_monitor.py
+    python wechat_monitor.py config.wechat.json
 """
 
 import json
@@ -12,7 +12,9 @@ import sys
 import threading
 
 from parser import SignalParser
-from signal_writer import SignalWriter
+from config_loader import load_service_config
+from logging_utils import setup_service_logging
+from signal_writer import SignalWriter, resolve_signal_paths
 
 try:
     from ai_parser import AISignalParser, AI_AVAILABLE, resolve_ai_api_key
@@ -28,37 +30,7 @@ logger = logging.getLogger(__name__)
 
 
 def setup_logging(config):
-    log_config = config.get("logging", {})
-    level = getattr(logging, str(log_config.get("level", "INFO")).upper(), logging.INFO)
-    logging.basicConfig(
-        level=level,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
-
-
-def _deep_merge(base, overlay):
-    result = dict(base)
-    for key, value in overlay.items():
-        if isinstance(value, dict) and isinstance(result.get(key), dict):
-            result[key] = _deep_merge(result[key], value)
-        else:
-            result[key] = value
-    return result
-
-
-def load_config(config_path="config.json", extra_config_paths=None):
-    merged = {}
-    paths = [config_path]
-    if extra_config_paths:
-        paths.extend(extra_config_paths)
-
-    for path in paths:
-        if not path or not os.path.exists(path):
-            continue
-        with open(path, "r", encoding="utf-8") as f:
-            merged = _deep_merge(merged, json.load(f))
-    return merged
+    setup_service_logging(config, "wechat")
 
 
 def resolve_chat_username(db, chat_name):
@@ -111,10 +83,8 @@ class WeChatMonitor:
         self.poll_interval = float(wechat_config.get("poll_interval_seconds", 3))
 
         sf_config = config["signal_file"]
-        self.signal_output_path = sf_config["output_path"]
-        self.signal_processed_path = sf_config.get(
-            "processed_path",
-            os.path.splitext(self.signal_output_path)[0] + ".processed.txt",
+        self.signal_output_path, self.signal_processed_path = resolve_signal_paths(
+            sf_config, "wechat"
         )
         self.clear_signal_queue_on_startup = bool(
             wechat_config.get("clear_signal_queue_on_startup", False)
@@ -218,7 +188,7 @@ class WeChatMonitor:
 
     def start(self):
         if not self.group_names:
-            raise ValueError("No WeChat chats configured. Add wechat.group_names to config.local.json.")
+            raise ValueError("No WeChat chats configured. Add wechat.group_names to config.wechat.json.")
 
         try:
             from wechatauto import WeChatDB
@@ -287,9 +257,12 @@ class WeChatMonitor:
 
 
 def main():
-    config_path = sys.argv[1] if len(sys.argv) > 1 else "config.json"
-    local_config_path = os.path.join(os.path.dirname(os.path.abspath(config_path)), "config.local.json")
-    config = load_config(config_path, [local_config_path] if os.path.exists(local_config_path) else [])
+    config_path = sys.argv[1] if len(sys.argv) > 1 else "config.wechat.json"
+    try:
+        config = load_service_config("wechat", config_path)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"Could not load WeChat configuration: {exc}")
+        sys.exit(1)
     setup_logging(config)
 
     if not config.get("wechat", {}).get("enabled", True):

@@ -40,11 +40,12 @@ This creates the directory structure, installs Python dependencies, creates the 
 
 ### Step 2: Configure
 
-Open `config.json` in Notepad and edit:
+Keep shared settings in `config.json`, then set monitor-specific settings in `config.whatsapp.json` and `config.wechat.json`:
 
-1. **`group_name`** — Set to your WhatsApp group name (case-insensitive)
-2. **`signal_file.output_path`** — Set to your MT5 Files folder path
-3. **AI key** — keep your real Groq key out of Git by using `.env` or `config.local.json`
+1. Put shared parser, AI, and logging defaults in `config.json`.
+2. Set WhatsApp group/browser settings and its MT5 files path in `config.whatsapp.json`.
+3. Set WeChat group/window settings and its MT5 files path in `config.wechat.json`.
+4. Put real AI keys in the `GROQ_API_KEY` environment variable rather than committing them.
 
 To find your MT5 Files folder:
 - Open MT5 → **File → Open Data Folder** → navigate to `MQL5\Files`
@@ -52,23 +53,19 @@ To find your MT5 Files folder:
 
 #### Safe secret storage for GitHub
 
-Create a local file named `config.local.json` (ignored by Git) with this shape:
-
-```json
-{
-  "ai_parser": {
-    "api_key": "your_real_groq_key_here"
-  }
-}
-```
-
-Or set an environment variable:
+Set an environment variable:
 
 ```powershell
 setx GROQ_API_KEY "your_real_groq_key_here"
 ```
 
-The app automatically checks `config.local.json` and `GROQ_API_KEY` before using the placeholder in the repo config.
+The monitor checks `GROQ_API_KEY` before using the placeholder in the shared config.
+
+#### Separate WhatsApp and WeChat instances
+
+When running both monitors, set `signal_file.output_path` and `processed_path` separately in each monitor config. The default local setup routes WhatsApp to `MT5-Instance-2` and WeChat to `MT5-Instance-3`.
+
+Each monitor config also sets its own `logging.services.<channel>.log_file`; its `monitor_trade_events.log` is written beside that file. Each MT5 instance writes its own `ea_trade_log.txt` under its `MQL5\Files` folder. The dashboard combines both instances' EA and monitor logs into the shared `logs\trade_history.sqlite3`.
 
 ### Step 3: Install the EA
 
@@ -93,11 +90,13 @@ cd C:\WhatsAppSignalBot
 start_monitor.bat
 ```
 
+Start WeChat separately with `start_wechat_monitor.bat`.
+
 **First run:** Chrome opens WhatsApp Web. Scan the QR code (WhatsApp → Settings → Linked Devices → Link a Device). The session persists for future runs.
 
 The monitor refreshes the WhatsApp Web page in the existing browser session when its configured runtime or memory threshold is reached, instead of routinely restarting the browser. If the refresh cannot restore the logged-in view, it falls back to a full browser restart. Configure `browser_refresh_interval_seconds` and `browser_refresh_memory_mb` in the `whatsapp` section; the previous `browser_restart_*` setting names are still accepted for existing configs.
 
-While the monitor is running, use its console to manage groups: `add <group name>`, `remove <group name>`, `groups`, or `help`. Group changes are saved to the active `config.json` and take effect on the next polling cycle.
+While WhatsApp is running, use its console to manage groups: `add <group name>`, `remove <group name>`, `groups`, or `help`. Group changes are saved to `config.whatsapp.json` and take effect on the next polling cycle.
 
 ### Trade Dashboard History
 
@@ -240,7 +239,11 @@ WhatsAppSignalBot/
 ├── signal_writer.py            ← Atomic signal file writer
 ├── test_parser.py              ← 25 parser tests
 ├── config.example.json         ← Example configuration
-├── config.json                 ← Your configuration
+├── config.whatsapp.example.json← WhatsApp settings template
+├── config.wechat.example.json  ← WeChat settings template
+├── config.json                 ← Shared local settings
+├── config.whatsapp.json        ← WhatsApp local settings
+├── config.wechat.json          ← WeChat local settings
 ├── requirements.txt            ← Python dependencies
 ├── XAUUSD_SignalTrader.mq5     ← MT5 Expert Advisor
 ├── setup_windows.bat           ← Windows setup script
@@ -258,16 +261,16 @@ WhatsAppSignalBot/
 - Run again and re-scan QR code
 
 ### Group not found
-- Verify `group_name` in config.json matches exactly
+- Verify `group_name` in the matching `config.whatsapp.json` or `config.wechat.json` matches exactly
 - Make sure the group appears in your recent chats
 
 ### Signals not detected
 - Run `python test_parser.py` to verify parser
-- Check log: `C:\WhatsAppSignalBot\signal_bridge.log`
+- Check logs under `C:\WhatsAppSignalBot\logs\whatsapp` or `C:\WhatsAppSignalBot\logs\wechat`
 - If your format differs, add a test case and adjust parser patterns
 
 ### EA not reading signals
-- Verify `output_path` in config.json points to MT5's `MQL5\Files` folder
+- Verify `signal_file.output_path` in the monitor's config points to its MT5 instance's `MQL5\Files` folder
 - Check MT5 Journal tab for errors
 - Ensure EA is on a XAUUSD chart with "Allow Algorithmic Trading" checked
 - AutoTrading button must be green

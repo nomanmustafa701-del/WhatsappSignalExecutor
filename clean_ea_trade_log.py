@@ -1,7 +1,6 @@
 """Remove old dated entries from the EA log while keeping a byte-for-byte backup."""
 
 import argparse
-import json
 import os
 import re
 import sys
@@ -9,6 +8,7 @@ import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from config_loader import load_service_config
 
 ROOT = Path(__file__).resolve().parent
 DATE_PATTERN = re.compile(rb"^(\d{4})\.(\d{2})\.(\d{2})(?:\s|$)")
@@ -25,24 +25,19 @@ def parse_days(value):
     return days
 
 
-def default_log_path():
-    output_path = None
-    for filename in ("config.json", "config.local.json"):
-        config_path = ROOT / filename
-        if not config_path.is_file():
-            continue
-        try:
-            with config_path.open("r", encoding="utf-8") as handle:
-                config = json.load(handle)
-        except (OSError, json.JSONDecodeError) as error:
-            raise ValueError(f"Could not read {config_path}: {error}") from error
-        signal_file = config.get("signal_file", {}) if isinstance(config, dict) else {}
-        configured_output = signal_file.get("output_path") if isinstance(signal_file, dict) else None
-        if configured_output is not None:
-            if not isinstance(configured_output, str):
-                raise ValueError(f"signal_file.output_path in {config_path} must be a string")
-            if configured_output.strip():
-                output_path = configured_output
+def default_log_path(instance="whatsapp"):
+    config_path = ROOT / f"config.{instance}.json"
+    try:
+        config = load_service_config(instance, str(config_path))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"Could not load {instance} configuration: {error}") from error
+    signal_file = config.get("signal_file", {})
+    output_path = signal_file.get("output_path")
+    output_paths = signal_file.get("output_paths", {})
+    if not output_path and isinstance(output_paths, dict):
+        output_path = output_paths.get(instance)
+    if output_path is not None and not isinstance(output_path, str):
+        raise ValueError(f"signal_file.output_path in {config_path} must be a string")
 
     fallback = ROOT / "logs" / "ea_trade_log.txt"
     if output_path:
@@ -198,10 +193,20 @@ def main(argv=None):
         type=Path,
         help="EA log path (defaults to the configured MT5 Files folder)",
     )
+    parser.add_argument(
+        "--instance",
+        choices=("whatsapp", "wechat"),
+        default="whatsapp",
+        help="MT5 instance whose EA log should be cleaned (default: whatsapp)",
+    )
     args = parser.parse_args(argv)
 
     try:
-        log_path = args.log_file if args.log_file is not None else default_log_path()
+        log_path = (
+            args.log_file
+            if args.log_file is not None
+            else default_log_path(args.instance)
+        )
         result = clean_log_file(log_path, args.days)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)

@@ -18,6 +18,33 @@ from parser import TradeSignal
 logger = logging.getLogger(__name__)
 
 
+def resolve_signal_paths(signal_file_config, source):
+    """Resolve a source-specific signal queue and its processed archive."""
+    output_paths = signal_file_config.get("output_paths", {})
+    processed_paths = signal_file_config.get("processed_paths", {})
+    if not isinstance(output_paths, dict):
+        raise ValueError("signal_file.output_paths must be an object")
+    if not isinstance(processed_paths, dict):
+        raise ValueError("signal_file.processed_paths must be an object")
+
+    source_output_path = output_paths.get(source)
+    output_path = source_output_path or signal_file_config.get("output_path")
+    if not output_path:
+        raise ValueError(
+            f"signal_file.output_paths.{source} or signal_file.output_path is required"
+        )
+
+    derived_processed_path = os.path.splitext(output_path)[0] + ".processed.txt"
+    processed_path = processed_paths.get(source)
+    if not processed_path:
+        processed_path = (
+            derived_processed_path
+            if source_output_path
+            else signal_file_config.get("processed_path", derived_processed_path)
+        )
+    return output_path, processed_path
+
+
 class SignalWriter:
     """Writes trade signals to a file atomically with rollback safety."""
 

@@ -1,21 +1,5 @@
 {
-  "whatsapp": {
-    "group_name": "Profit Pulse",
-    "group_names": [
-      "Profit Pulse",
-      "hgxd"
-    ],
-    "chrome_profile_path": "C:\\WhatsAppSignalBot\\chrome-profile",
-    "firefox_profile_path": "C:\\WhatsAppSignalBot\\firefox-profile",
-    "poll_interval_seconds": 2,
-    "headless": false,
-    "max_messages_per_scan": 20,
-    "browser": "firefox",
-    "browser_refresh_interval_seconds": 21600
-  },
   "signal_file": {
-    "output_path": "C:\\Users\\noman\\OneDrive\\文档\\MT5-Test\\MQL5\\Files\\signals.txt",
-    "processed_path": "C:\\Users\\noman\\OneDrive\\文档\\MT5-Test\\MQL5\\Files\\signals.processed.txt",
     "temp_suffix": ".tmp",
     "max_signals_in_file": 100,
     "encoding": "cp1252",
@@ -43,7 +27,6 @@
   },
   "logging": {
     "level": "INFO",
-    "log_file": "C:\\WhatsAppSignalBot\\logs\\signal_bridge.log",
     "max_log_size_mb": 10,
     "backup_count": 3
   },

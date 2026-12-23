@@ -1,47 +1,68 @@
 """SQLite trade and signal-history storage for the WhatsApp/MT5 bridge."""
 
-import json
 import os
 import sqlite3
 from datetime import datetime
 import shlex
 
+from config_loader import load_config as load_shared_config
+from config_loader import load_service_config
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB_PATH = os.path.join(ROOT, "logs", "trade_history.sqlite3")
 
 
-def deep_merge(base, override):
-    merged = dict(base)
-    for key, value in override.items():
-        if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = deep_merge(merged[key], value)
-        else:
-            merged[key] = value
-    return merged
-
-
-def load_config():
-    config = {}
-    for filename in ("config.json", "config.local.json"):
-        path = os.path.join(ROOT, filename)
-        if os.path.isfile(path):
-            try:
-                with open(path, "r", encoding="utf-8") as handle:
-                    config = deep_merge(config, json.load(handle))
-            except (json.JSONDecodeError, OSError):
-                pass
-    return config
+def load_config(service=None):
+    base_path = os.path.join(ROOT, "config.json")
+    if service is None:
+        return load_shared_config(base_path)
+    service_path = os.path.join(ROOT, f"config.{service}.json")
+    if not os.path.isfile(service_path):
+        return load_shared_config(base_path)
+    return load_service_config(service, service_path)
 
 
 def resolve_default_paths():
-    config = load_config()
-    output_path = config.get("signal_file", {}).get("output_path", "")
-    mt5_files_dir = os.path.dirname(output_path) if output_path else r"C:\Users\noman\OneDrive\文档\MT5-Test\MQL5\Files"
-    ea_log = os.path.join(mt5_files_dir, "ea_trade_log.txt")
-    monitor_log = os.path.join(ROOT, "logs", "monitor_trade_events.log")
-    db_path = config.get("trade_history", {}).get("sqlite_path", DEFAULT_DB_PATH)
-    return ea_log, monitor_log, db_path
+    ea_logs = []
+    monitor_logs = []
+    for service in ("whatsapp", "wechat"):
+        config = load_config(service)
+        signal_file = config.get("signal_file", {})
+        output_path = signal_file.get("output_path")
+        output_paths = signal_file.get("output_paths", {})
+        if not output_path and isinstance(output_paths, dict):
+            output_path = output_paths.get(service)
+        if not output_path and service == "whatsapp":
+            output_path = signal_file.get("output_path")
+        if output_path:
+            ea_log = os.path.join(os.path.dirname(output_path), "ea_trade_log.txt")
+            if ea_log not in ea_logs:
+                ea_logs.append(ea_log)
+
+        logging_config = config.get("logging", {})
+        service_config = logging_config.get("services", {}).get(service, {})
+        monitor_log = service_config.get("trade_event_log_file")
+        if not monitor_log and service_config.get("log_file"):
+            monitor_log = os.path.join(
+                os.path.dirname(service_config["log_file"]),
+                "monitor_trade_events.log",
+            )
+        if monitor_log and monitor_log not in monitor_logs:
+            monitor_logs.append(monitor_log)
+
+    if not ea_logs:
+        fallback_dir = r"C:\Users\noman\OneDrive\文档\MT5-Test\MQL5\Files"
+        ea_logs.append(os.path.join(fallback_dir, "ea_trade_log.txt"))
+
+    if not monitor_logs:
+        legacy_config = load_config()
+        log_file = legacy_config.get("logging", {}).get("log_file", "")
+        log_dir = os.path.dirname(log_file) if log_file else os.path.join(ROOT, "logs")
+        monitor_logs.append(os.path.join(log_dir, "monitor_trade_events.log"))
+
+    base_config = load_config()
+    db_path = base_config.get("trade_history", {}).get("sqlite_path", DEFAULT_DB_PATH)
+    return ea_logs, monitor_logs, db_path
 
 
 SCHEMA = """
@@ -354,6 +375,11 @@ def import_line(connection, source, timestamp, payload, raw_line, commit=True):
 
 
 def import_log(connection, path, source, commit_each=True):
+    if isinstance(path, (list, tuple, set)):
+        return sum(
+            import_log(connection, item, source, commit_each=commit_each)
+            for item in path
+        )
     if not path or not os.path.isfile(path):
         return 0
     imported = 0

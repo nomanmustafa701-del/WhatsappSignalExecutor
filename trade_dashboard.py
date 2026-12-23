@@ -8,48 +8,19 @@ import trade_history_db
 
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-MONITOR_LOG_DIR = os.path.join(ROOT, 'logs')
-
-
-def deep_merge(base, override):
-    merged = dict(base)
-    for key, value in override.items():
-        if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = deep_merge(merged[key], value)
-        else:
-            merged[key] = value
-    return merged
-
-
-def get_mt5_files_dir():
-    """Use the configured MT5 signal-file directory for the EA log."""
-    config = {}
-    for filename in ('config.json', 'config.local.json'):
-        path = os.path.join(ROOT, filename)
-        if os.path.isfile(path):
-            try:
-                with open(path, 'r', encoding='utf-8') as handle:
-                    config = deep_merge(config, json.load(handle))
-            except (json.JSONDecodeError, OSError):
-                pass
-
-    output_path = config.get('signal_file', {}).get('output_path', '')
-    if output_path:
-        return os.path.dirname(output_path)
-
-    return r'C:\Users\noman\OneDrive\文档\MT5-Test\MQL5\Files'
-
-
-MT5_LOG_DIR = get_mt5_files_dir()
-MONITOR_LOG = os.path.join(MONITOR_LOG_DIR, 'monitor_trade_events.log')
-EA_LOG = os.path.join(MT5_LOG_DIR, 'ea_trade_log.txt')
+EA_LOGS, MONITOR_LOGS, _ = trade_history_db.resolve_default_paths()
 HTML_FILE = os.path.join(ROOT, 'trade_dashboard.html')
 
-os.makedirs(MONITOR_LOG_DIR, exist_ok=True)
-if not os.path.exists(EA_LOG):
+for path in MONITOR_LOGS:
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+if not any(os.path.exists(path) for path in EA_LOGS):
     fallback_ea_log = os.path.join(ROOT, 'logs', 'ea_trade_log.txt')
     os.makedirs(os.path.dirname(fallback_ea_log), exist_ok=True)
-    EA_LOG = fallback_ea_log
+    EA_LOGS.append(fallback_ea_log)
+
+
+def parse_log_files(paths, parser):
+    return [entry for path in paths for entry in parser(path)]
 
 
 def parse_key_value_pairs(payload):
@@ -246,8 +217,8 @@ def build_summary_payload():
         if db_connection is not None:
             db_connection.close()
 
-    monitor_entries = parse_monitor_log(MONITOR_LOG)
-    ea_entries = parse_ea_log(EA_LOG)
+    monitor_entries = parse_log_files(MONITOR_LOGS, parse_monitor_log)
+    ea_entries = parse_log_files(EA_LOGS, parse_ea_log)
     all_entries = monitor_entries + ea_entries
     all_entries.sort(key=lambda x: x.get('timestamp') or x.get('raw') or '', reverse=False)
     history = build_trade_history(ea_entries)
@@ -360,10 +331,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     'trades': summary.get('database_trades', []),
                     'new_events_synced': sync,
                 },
-                'failed_orders': build_failed_orders(parse_ea_log(EA_LOG), friendly_rows),
+                'failed_orders': build_failed_orders(
+                    parse_log_files(EA_LOGS, parse_ea_log), friendly_rows
+                ),
                 'signal_details': build_signal_details(
                     friendly_rows,
-                    parse_monitor_log(MONITOR_LOG) + parse_ea_log(EA_LOG),
+                    parse_log_files(MONITOR_LOGS, parse_monitor_log)
+                    + parse_log_files(EA_LOGS, parse_ea_log),
                 ),
             }
             self.send_response(200)
@@ -803,8 +777,8 @@ def main():
     host = '127.0.0.1'
     port = 8000
     db_connection, db_rebuild = trade_history_db.rebuild_trade_history(
-        ea_log=EA_LOG,
-        monitor_log=MONITOR_LOG,
+        ea_log=EA_LOGS,
+        monitor_log=MONITOR_LOGS,
     )
     db_connection.close()
     print(

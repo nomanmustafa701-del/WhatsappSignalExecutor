@@ -22,7 +22,7 @@ enum ENUM_STOP_LOSS_STRATEGY
 };
 
 input string SignalFileName = "signals.txt"; // relative to MQL5/Files or full path
-input string TradeSymbol = "XAUUSD";          // symbol to trade; leave blank to use current chart symbol
+input string TradeSymbol = "XAUUSDm";          // symbol to trade; leave blank to use current chart symbol
 input bool   EnableTrading   = true;          // true to actually send orders
 input bool   EnableTrailingStop = true;        // legacy toggle: trailing stop enabled in trailing mode
 input bool   EnableTpShift = true;             // enable TP advancement to the next TP level

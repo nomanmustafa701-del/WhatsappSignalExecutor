@@ -9,5 +9,7 @@ wechat_listener_watermark.json
 __pycache__/
 config.json
 config.local.json
+config.whatsapp.json
+config.wechat.json
 .env
 .env.*

@@ -76,7 +76,7 @@ def main():
 
     api_key = resolve_ai_api_key(ai_config)
     if not api_key or api_key == "YOUR_GROQ_API_KEY_HERE":
-        print("ERROR: ai_parser.api_key is not configured. Set GROQ_API_KEY or add config.local.json.")
+        print("ERROR: ai_parser.api_key is not configured. Set the GROQ_API_KEY environment variable.")
         sys.exit(1)
 
     try:

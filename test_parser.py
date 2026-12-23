@@ -711,13 +711,13 @@ def test_monitor_ignores_startup_history_and_dedupes_new_messages_once():
         print("PASS: test_monitor_ignores_startup_history_and_dedupes_new_messages_once")
 
 
-def test_config_loader_supports_local_secret_file_and_environment():
-    """The config loader should merge a local secret file, then fall back to env vars."""
+def test_config_loader_merges_shared_and_monitor_config_before_environment():
+    """The monitor config should override shared settings before env lookup."""
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmpdir:
         base_path = os.path.join(tmpdir, "config.json")
-        local_path = os.path.join(tmpdir, "config.local.json")
+        service_path = os.path.join(tmpdir, "config.whatsapp.json")
 
         with open(base_path, "w", encoding="utf-8") as f:
             json.dump({
@@ -728,15 +728,15 @@ def test_config_loader_supports_local_secret_file_and_environment():
                 }
             }, f)
 
-        with open(local_path, "w", encoding="utf-8") as f:
+        with open(service_path, "w", encoding="utf-8") as f:
             json.dump({
-                "ai_parser": {
-                    "api_key": "local-secret-key",
-                }
+                "whatsapp": {"enabled": True}
             }, f)
 
-        config = monitor.load_config(base_path, extra_config_paths=[local_path])
-        assert config["ai_parser"]["api_key"] == "local-secret-key"
+        from config_loader import load_service_config
+        config = load_service_config("whatsapp", service_path)
+        assert config["ai_parser"]["api_key"] == "YOUR_GROQ_API_KEY_HERE"
+        assert config["whatsapp"]["enabled"] is True
 
         old_env = os.environ.get("GROQ_API_KEY")
         os.environ["GROQ_API_KEY"] = "env-secret-key"
@@ -749,7 +749,7 @@ def test_config_loader_supports_local_secret_file_and_environment():
             else:
                 os.environ["GROQ_API_KEY"] = old_env
 
-    print("PASS: test_config_loader_supports_local_secret_file_and_environment")
+    print("PASS: test_config_loader_merges_shared_and_monitor_config_before_environment")
 
 
 def test_pip_to_price_ratio_is_configurable():

@@ -8,5 +8,5 @@ echo Starting WeChat Desktop Signal Monitor...
 echo Open WeChat, log in, and keep the app open.
 echo Press Ctrl+C to stop.
 echo.
-python wechat_monitor.py
+python wechat_monitor.py config.wechat.json
 pause
