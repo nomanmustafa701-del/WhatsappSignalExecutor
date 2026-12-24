@@ -262,6 +262,7 @@ class WhatsAppMonitor:
 
         self.driver = None
         self._seen_message_hashes = set()
+        self._refresh_baseline_groups = set()
         self._logged_in = False
         self._active_group_name = ""
 
@@ -1005,17 +1006,7 @@ class WhatsAppMonitor:
                 except (NoSuchElementException, StaleElementReferenceException):
                     pass
 
-                message_id = elem.get_attribute("data-id") or elem.get_attribute("id") or ""
-                if not message_id:
-                    message_id = elem.get_attribute("data-pre-plain-text") or ""
-                if not message_id:
-                    try:
-                        message_id = elem.find_element(
-                            By.CSS_SELECTOR,
-                            '[data-pre-plain-text], [data-id]',
-                        ).get_attribute("data-pre-plain-text") or ""
-                    except (NoSuchElementException, StaleElementReferenceException):
-                        pass
+                message_id = self._get_message_id(elem)
 
                 messages.append({
                     "text": text,
@@ -1032,13 +1023,48 @@ class WhatsAppMonitor:
 
         return messages
 
+    @staticmethod
+    def _get_message_id(elem) -> str:
+        message_id = elem.get_attribute("data-id") or elem.get_attribute("data-pre-plain-text") or ""
+        if message_id:
+            return message_id
+
+        try:
+            message_elem = elem.find_element(
+                By.CSS_SELECTOR,
+                '[data-pre-plain-text], [data-id]',
+            )
+            return (
+                message_elem.get_attribute("data-id")
+                or message_elem.get_attribute("data-pre-plain-text")
+                or ""
+            )
+        except (NoSuchElementException, StaleElementReferenceException):
+            return ""
+
     def _message_hash(self, msg: dict, group_name: str = "") -> str:
         """Create a stable hash for deduplication using message ID or group/sender/text."""
         if msg.get("message_id"):
-            content = msg["message_id"]
+            content = f"{group_name.casefold()}:{msg['message_id']}"
         else:
-            content = f"{group_name}:{msg.get('sender', '')}:{msg.get('text', '')}"
+            content = f"{group_name.casefold()}:{msg.get('sender', '')}:{msg.get('text', '')}"
         return hashlib.md5(content.encode("utf-8")).hexdigest()
+
+    def _consume_refresh_baseline(self, group_name: str, messages: list) -> bool:
+        group_key = group_name.casefold()
+        if group_key not in self._refresh_baseline_groups:
+            return False
+
+        self._seen_message_hashes.update(
+            self._message_hash(msg, group_name) for msg in messages
+        )
+        self._refresh_baseline_groups.discard(group_key)
+        logger.info(
+            "Post-refresh baseline loaded for group '%s': %d visible messages ignored.",
+            group_name,
+            len(messages),
+        )
+        return True
 
     def _get_group_names(self):
         with self._group_lock:
@@ -1182,6 +1208,7 @@ class WhatsAppMonitor:
         # treated as a startup baseline and never reprocessed.
         self._seen_message_hashes = set()
         self._startup_baseline_hashes = {}
+        self._refresh_baseline_groups = set()
 
         command_thread = threading.Thread(
             target=self._group_command_loop,
@@ -1196,9 +1223,14 @@ class WhatsAppMonitor:
             try:
                 self._log_browser_memory()
                 if self._should_refresh_browser():
-                    if not self._refresh_browser():
+                    refreshed = self._refresh_browser()
+                    if not refreshed:
                         logger.warning("Falling back to a full browser restart after the WhatsApp Web refresh failed.")
-                        self._restart_browser()
+                        refreshed = self._restart_browser()
+                    if refreshed:
+                        self._refresh_baseline_groups = {
+                            name.casefold() for name in self._get_group_names()
+                        }
                     continue
 
                 group_names = self._get_group_names()
@@ -1233,6 +1265,8 @@ class WhatsAppMonitor:
 
                     messages = self._extract_messages(group_name)
                     if not self._is_group_active(group_name):
+                        continue
+                    if self._consume_refresh_baseline(group_name, messages):
                         continue
                     with self._group_lock:
                         startup_baseline_hashes = set(

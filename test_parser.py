@@ -631,6 +631,41 @@ def test_monitor_message_hash_keeps_groups_separate():
     assert main_hash != rare_hash
 
 
+def test_monitor_message_id_ignores_unstable_dom_id():
+    class FakeElement:
+        def __init__(self, attrs=None, nested=None):
+            self.attrs = attrs or {}
+            self.nested = nested
+
+        def get_attribute(self, name):
+            return self.attrs.get(name, "")
+
+        def find_element(self, *_args):
+            return self.nested
+
+    stable_id = "[12/24/26, 12:25 AM] Alice: "
+    elem = FakeElement(
+        attrs={"id": "transient-dom-id"},
+        nested=FakeElement(attrs={"data-pre-plain-text": stable_id}),
+    )
+    mon = monitor.WhatsAppMonitor.__new__(monitor.WhatsAppMonitor)
+
+    assert mon._get_message_id(elem) == stable_id
+
+
+def test_monitor_refresh_baseline_suppresses_visible_history_once():
+    mon = monitor.WhatsAppMonitor.__new__(monitor.WhatsAppMonitor)
+    mon._seen_message_hashes = set()
+    mon._refresh_baseline_groups = {"profit pulse"}
+    messages = [
+        {"text": "Sell Gold 3604-08", "sender": "Alice", "message_id": "message-1"},
+    ]
+
+    assert mon._consume_refresh_baseline("Profit Pulse", messages) is True
+    assert mon._message_hash(messages[0], "Profit Pulse") in mon._seen_message_hashes
+    assert mon._consume_refresh_baseline("Profit Pulse", messages) is False
+
+
 def test_monitor_does_not_extract_when_active_chat_is_another_group():
     mon = monitor.WhatsAppMonitor.__new__(monitor.WhatsAppMonitor)
     mon.driver = None
@@ -815,6 +850,8 @@ if __name__ == "__main__":
     test_signal_writer_keeps_only_last_100_signals()
     test_signal_id_is_time_based_for_repeated_messages()
     test_monitor_message_hash_keeps_groups_separate()
+    test_monitor_message_id_ignores_unstable_dom_id()
+    test_monitor_refresh_baseline_suppresses_visible_history_once()
     test_monitor_does_not_extract_when_active_chat_is_another_group()
     test_config_loader_supports_local_secret_file_and_environment()
     test_pip_to_price_ratio_is_configurable()
